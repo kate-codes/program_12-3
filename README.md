@@ -53,16 +53,15 @@ Infrastructure as code (IaC) is the practice of provisioning and managing IT inf
 
 #### Event-Driven Ingestion Pipeline (Python + Kafka/SQS + AWS Lambda/ECS) with Data Validation and Normalization
 - We treat incoming MLS feeds (MLS_A, MLS_B) as tenant-scoped events published to an ingestion topic/queue (e.g., mls.raw.ingested) rather than synchronous HTTP writes.
-- Use Python workers (on ECS or Lambda) for schema validation, address/unit normalization, geospatial/fuzzy deduplication, and attribute enrichment (e.g., extracting pet rules or indexing listing descriptions/amenities into embeddings).
+- Use Python workers for schema validation, address/unit normalization, geospatial/fuzzy deduplication, and attribute enrichment (e.g., extracting pet rules or indexing listing descriptions/amenities into embeddings). Favor **Lambda** for short, bursty validation steps and **ECS** for anything approaching Lambda's 15-minute execution timeout or running at sustained/high volume, where ECS's steady-state (autoscaling) capacity beats per-invocation billing on cost.
 
 #### Multi-Tenant Data Layer (AWS Aurora PostgreSQL + PostGIS Extension):
-
 - Isolate tenants cleanly (via tenant_id columns + row-level security or schema/DB isolation depending on enterprise tier) across `raw_listings`, `canonical_properties`, `property_source_links`, and `field_conflicts`.
 - Use **PostGIS** for bounding-box/radius queries and spatial proximity checks (such as matching A1/B7 or A2/B8 by coordinates), and provision the database, queues/topics, IAM, and ECS/EKS workloads via CDK (Terraform is an option here but see [tradeoffs](#tradeoffs)).
 
 #### API & Search Service ():
-
 Minimizing from separate backend frameworks is the practical call, especially on a small/lean team or when modernizing into microservices for example at a larger enterprise. 
+
 - Frontend mostly needs tenant-scoped reads/filters against Postgres, a managed/thin data API layer can reduce custom CRUD boilerplate. However, custom endpoints are still helpful when you need custom spatial/dedup shaping or potentially eventual RAG/agent orchestration.
 - Let's reuse a language we are already using so that we aren't adding additional scope / surface area to monitor/debug
 - Why not just use a BFF layer? (rhetorical)
@@ -162,6 +161,9 @@ Limiting to Python backend so it is easy to hire for the backend developer porti
 
 #### Cloud Provider
 **AWS** over muliti-cloud (because you can use both Apache Kafka and Amazon SQS on AWS, either separately or together in the same architecture) is the best move for this level of project and for hiring or getting a small team together to implement. AWS CDK offers distinct workflow and architectural advantages for AWS-native teams. CDK is better for developer experience because you can write infrastructure as code (IaC or ) in general purpose programming languages like TypeScript, Python, Java, Go, or C# rather than HashiCorp Configuration Language (HCL). This gives you native loops, conditionals, type safety, and IDE autocomplete out of the box. CDK includes opinionated, AWS-maintained High-level abstractions (L2/L3 constructs) that bundle sensible security defaults and boilerplate together. A few lines of CDK can generate dozens of underlying IAM roles, security groups, and routing rules that you would otherwise wire manually in Terraform. CDK choice also gives the pros of infrastructure testing, unified backend monorepos are more possible, cleaner code, etc.
+
+### ECS vs Lambda 
+Lambda bills per-invocation and caps out at a 15-minute hard timeout, so it's great for short/bursty validation work but gets both expensive and architecturally awkward for sustained or long-running jobs (e.g., batch dedup/enrichment over many records), where ECS's steady-state (and still autoscaling) capacity wins on cost and removes the timeout ceiling.
 
 ### Conflict Resolution
 When trying to ensure dedup of data records with a potential for incorrect data entering the DB. We accept that there will be some human error caught in the mix, although we will always attempt to minimize, one of the only real-world ways to really prevent it is to have a Human-in-the-loop (HITL) process. It would only be to monitor and sort-out these conflicts where the feeds have equal or universally low trust, and the system would need to highlight specific data fields that are in contention, not every field. There are real-world locations that have the same external address and extremely similar internal data, for instance a duplex might have the same street but different apartment numbers. A human error on the input field could accidentally dedup the duplex. 😲

@@ -1,0 +1,9 @@
+set -e
+
+ROOT=$(git rev-parse --show-toplevel)
+
+cd "$ROOT"
+node Frontend/scripts/privacy-scan.js
+
+cd "$ROOT/Frontend"
+npx lint-staged

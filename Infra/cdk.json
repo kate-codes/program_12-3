@@ -1,0 +1,26 @@
+{
+  "app": "python app.py",
+  "watch": {
+    "include": ["**"],
+    "exclude": [
+      "README.md",
+      "cdk*.json",
+      "requirements*.txt",
+      "**/__init__.py",
+      "**/__pycache__",
+      "tests"
+    ]
+  },
+  "context": {
+    "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
+    "@aws-cdk/core:checkSecretUsage": true,
+    "@aws-cdk/core:target-partitions": ["aws"],
+    "@aws-cdk/aws-ecs:disableEcsImdsBlocking": false,
+    "@aws-cdk/aws-rds:databaseProxyUniqueResourceName": true,
+    "@aws-cdk/aws-iam:minimizePolicies": true,
+
+    "program-12-3:github_repo": "REPLACE_ME/program-12-3",
+    "program-12-3:github_branch": "main",
+    "program-12-3:codestar_connection_arn": "arn:aws:codestar-connections:REGION:ACCOUNT_ID:connection/REPLACE_ME"
+  }
+}

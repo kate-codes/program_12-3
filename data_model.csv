@@ -1,0 +1,12 @@
+Field, Type, Notes
+id, string, Unique per source (not necessarily unique across sources)
+source, string, e.g. "MLS_A" |"MLS_B" — the feed the listing came from
+address, string, Free-text street address, not normalized city / state / zip string May contain minor inconsistencies between sources
+price, number, USD or list price
+bedrooms, integer, number of bedrooms in the listing
+bathrooms, float, number of bathrooms in the listing
+sqft, integer, size of the listing
+latitude / longitude, float, location of the listing 
+listedDate string, (ISO date) Date the listing went live
+status, string, "active" | "pending" | "sold"
+description, string, Free text that is searchable

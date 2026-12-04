@@ -1,5 +1,9 @@
 # Sample work --> multi-tenant ingestion and search platform
 
+## Preview of the completed UI
+
+![Property Search frontend](frontend.png)
+
 ## What we have: 
 
 MLS_A and MLS_B feed for now, likely many more potential feeds in the future account for scaling. 

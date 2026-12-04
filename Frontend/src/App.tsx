@@ -1,23 +1,63 @@
-import { useState } from 'react';
-import { HouseIcon } from './assets/HouseIcon';
-import './App.css';
+import {
+  AppBar,
+  Container,
+  CssBaseline,
+  Stack,
+  ThemeProvider,
+  Toolbar,
+  Typography,
+} from '@mui/material';
+import ApartmentIcon from '@mui/icons-material/Apartment';
+import { FilterPanel } from './components/FilterPanel';
+import { ResultsList } from './components/ResultsList';
+import { PaginationBar } from './components/PaginationBar';
+import { useProperties } from './hooks/useProperties';
+import { theme } from './theme';
 
 function App() {
-  const [count, setCount] = useState(0);
+  const { listings, total, page, pageSize, loading, error, hasSearched, search, setPage } =
+    useProperties();
+
+  const handlePageChange = (nextPage: number) => {
+    setPage(nextPage);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
-    <section id='center'>
-      <HouseIcon value={count} width={170} height={170} />
-      <div>
-        <h1>Get started</h1>
-        <p>
-          Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-        </p>
-      </div>
-      <button type='button' className='counter' onClick={() => setCount((count) => count + 1)}>
-        Count is {count}
-      </button>
-    </section>
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+      <AppBar
+        position='static'
+        color='default'
+        elevation={0}
+        sx={{ borderBottom: 1, borderColor: 'divider' }}
+      >
+        <Toolbar>
+          <ApartmentIcon color='primary' sx={{ mr: 1.5 }} />
+          <Typography variant='h6' component='div' sx={{ fontWeight: 600 }}>
+            Property Search
+          </Typography>
+        </Toolbar>
+      </AppBar>
+
+      <Container maxWidth='lg' sx={{ py: 4 }}>
+        <Stack spacing={3}>
+          <FilterPanel onSearch={search} loading={loading} />
+          <ResultsList
+            listings={listings}
+            loading={loading}
+            error={error}
+            hasSearched={hasSearched}
+          />
+          <PaginationBar
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            onPageChange={handlePageChange}
+          />
+        </Stack>
+      </Container>
+    </ThemeProvider>
   );
 }
 

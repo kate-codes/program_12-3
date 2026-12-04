@@ -30,6 +30,11 @@ def test_page_size_must_be_positive():
         parse_property_filters({"pageSize": "0"})
 
 
+def test_negative_page_size_is_rejected():
+    with pytest.raises(ValidationError, match="pageSize"):
+        parse_property_filters({"pageSize": "-5"})
+
+
 def test_page_must_be_at_least_one():
     with pytest.raises(ValidationError, match="page"):
         parse_property_filters({"page": "0"})

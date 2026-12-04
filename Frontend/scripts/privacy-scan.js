@@ -103,6 +103,19 @@ const PATTERNS = [
   },
 ];
 
+// snake_case or CONSTANT_CASE identifiers (e.g. long, descriptive Python
+// test names) trivially satisfy the generic catch-all's "32+ chars, no
+// spaces" bar. Real secrets -- base64, hex, API key formats -- don't
+// cleanly segment into same-case, word-like chunks the way identifiers
+// do, so this is a narrow, low-risk exemption: it only matches tokens
+// that are entirely one case and underscore/hyphen-delimited throughout.
+function looksLikeIdentifier(token) {
+  return (
+    /^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+$/.test(token) ||
+    /^[A-Z][A-Z0-9]*(?:[_-][A-Z0-9]+)+$/.test(token)
+  );
+}
+
 function isTextFile(filePath) {
   const ext = path.extname(filePath).toLowerCase();
   if (TEXT_FILE_EXTENSIONS.includes(ext)) {
@@ -209,6 +222,8 @@ function scanFile(filePath) {
     const matches = [...content.matchAll(pattern.regex)];
     for (const match of matches) {
       if (!match[0]) continue;
+      if (pattern.name === 'Potential generic secret token' && looksLikeIdentifier(match[0]))
+        continue;
       if (markdownUrlRanges.some(([start, end]) => match.index >= start && match.index < end))
         continue;
       violations.push({

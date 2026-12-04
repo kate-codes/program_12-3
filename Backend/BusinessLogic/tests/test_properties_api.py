@@ -28,6 +28,18 @@ def test_min_price_over_max_price_is_a_400_with_structured_error(client):
     assert "error" in response.json()
 
 
+def test_page_size_zero_is_a_400_with_structured_error(client):
+    response = client.get("/properties", params={"pageSize": 0})
+    assert response.status_code == 400
+    assert "pageSize" in response.json()["error"]
+
+
+def test_negative_page_size_is_a_400_with_structured_error(client):
+    response = client.get("/properties", params={"pageSize": -5})
+    assert response.status_code == 400
+    assert "pageSize" in response.json()["error"]
+
+
 def test_pagination_slices_the_full_result_set(client):
     first_page = client.get("/properties", params={"pageSize": 5, "page": 1}).json()
     second_page = client.get("/properties", params={"pageSize": 5, "page": 2}).json()

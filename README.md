@@ -30,9 +30,24 @@ A `targetBudget` value, used along with recency to rank results by **relevance s
 relevance_score = (0.7 × price_proximity) + (0.3 × recency_score)
 ```
 
-- **`price_proximity`** — how close the listing's price is to `targetBudget`, normalized 0–1 (closer = higher)
-- **`recency_score`** — how recently `listedDate` was updated, decaying over a ~90-day window
-- **`targetBudget`** — a user-supplied search parameter, not a tenant default. If omitted, default to the midpoint of `minPrice`/`maxPrice` when those filters are set; otherwise drop the price term from the score entirely
+- **`price_proximity`** — how close the listing's price is to `targetBudget`, normalized 0–1 (closer = higher):
+
+  ```
+  price_proximity = max(0, 1 - |price - targetBudget| / targetBudget)
+  ```
+
+  Scales off `targetBudget` itself rather than the result set's price range, so it's deterministic per-listing and doesn't shift depending on what else matched the filters. It hits `0` once a listing's price is off by `targetBudget` or more in either direction (e.g. a $450k budget zeroes out at $0 and at $900k+), and `1` at an exact match. Guard: if `targetBudget` is `0`, skip the division and treat `price_proximity` as `0` rather than dividing by zero.
+
+- **`recency_score`** — how recently `listedDate` was updated, decaying linearly to `0` over a 90-day window:
+
+  ```
+  days_since_listed = today - listedDate   (in days, floored at 0 for future-dated listings)
+  recency_score = max(0, 1 - days_since_listed / 90)
+  ```
+
+  A listing listed today scores `1`; a listing 90+ days old scores `0`.
+
+- **`targetBudget`** — a user-supplied search parameter, not a tenant default. If omitted, default to the midpoint of `minPrice`/`maxPrice` when those filters are set; otherwise drop the price term from the score entirely **and renormalize** — `relevance_score` becomes just `recency_score` (effective weight `1.0`), not `0.3 × recency_score` against a silently-zeroed price term.
 
 Weights are fixed for now (`0.7` / `0.3`) rather than tuned per tenant — same "static now, learn later" approach as `source_trust` (see [Matching & Merge Rules](#matching--merge-rules)). Revisit once there's usage data to tune against.
 
@@ -42,6 +57,14 @@ Let's update the [public domain Open Clip Art Library Listing](https://commons.w
 
 #### Pagination
 Pagination through results, with the user able to see and move between pages.
+
+#### Input Validation
+Two different failure shapes have to stay distinct — collapsing them into one is exactly where "silent empty result" or "wrong data" bugs come from:
+
+- **Invalid request (`400`, query never runs):** the parameters themselves are malformed or self-contradictory, independent of what's in the data — e.g. `minPrice > maxPrice`, `pageSize <= 0` (or `page < 1`), a non-numeric value on a numeric param (`minPrice=abc`), negative `minBedrooms`. These return a structured error body (e.g. `{ "error": "minPrice (500000) cannot exceed maxPrice (300000)" }`) and the UI surfaces that message directly — never silently swap/clamp the values and run the query anyway.
+- **Valid request, zero matches (`200`, empty result):** the parameters are well-formed but nothing in the dataset matches — e.g. a `city` with no listings. This is not an error, it's a correct answer. The API returns `200` with an empty `results` array (and accurate `total`/pagination metadata), and the UI renders the existing **no-results** state, not an error banner.
+
+The sample dataset makes both paths easy to exercise: `city=Nowhereville` hits no-results, `minPrice=900000&maxPrice=100000` hits the `400`.
 
 ## Basal Sample Requirements based on what the Sample Data Tells Us
 Looking across the 12 sample records, a real-world ingestion pipeline has to handle several messy realities right away:
@@ -70,19 +93,18 @@ Infrastructure as code (IaC) is the practice of provisioning and managing IT inf
 - `tenant_id` is assigned at ingestion time based on whose subscription pulled the record, not derived from `source` — a tenant can subscribe to multiple feeds (e.g. both `MLS_A` and `MLS_B`), and the merge logic only ever compares records sharing a `tenant_id`, regardless of which feed they came from.
 - Use **PostGIS** for bounding-box/radius queries and spatial proximity checks (such as matching A1/B7 or A2/B8 by coordinates). The spatial/fuzzy-match index is partitioned by `tenant_id` (e.g. a composite index on `(tenant_id, geom)`) so candidate pairs are never generated across tenants in the first place. Then provision the database, queues/topics, IAM, and ECS workloads via CDK (Terraform is an option here but we should use CDK in this case see [tradeoffs](#tradeoffs)).
 
-#### API & Search Service (BFF):
-Minimizing from separate backend frameworks is the practical call, especially on a small/lean team or when modernizing into microservices for example at a larger enterprise. 
+#### API & Search Service
+One Python service to serve the frontend directly.
 
-- Frontend mostly needs tenant-scoped reads/filters against Postgres, a managed/thin data API layer can reduce custom CRUD boilerplate. However, custom endpoints are still helpful when you need custom spatial/dedup shaping or potentially eventual RAG/agent orchestration.
-- Let's reuse a language we are already using so that we aren't adding additional scope / surface area to monitor/debug
-- Why not just use a BFF layer? (rhetorical)
-- Server-side routes can query Aurora/PostGIS (or call internal Python services) directly, query logic off the client.
-- Caveat: Python workers on SQS/Kafka/ECS must handle heavy workloads (heavy ingestion, deduplication, and long-running / high compute tasks) asynchronously **never the BFF**
+- For the prototype build: a single FastAPI (or Flask) app backed by a real Postgres database — not an in-memory list. A seed script for loading `sample_listings.json` into a `listings` table. Filtering, scoring, and pagination run as real SQL-backed queries plus app-level relevance scoring, not a mocked response.
+- This is intentionally the simple, pre-ingestion-pipeline schema: a single `listings` table, no multi-tenancy, no `canonical_properties`/`property_source_links`. The [Multi-Tenant Data Layer](#multi-tenant-data-layer-aws-aurora-postgresql--postgis-extension) schema above is the production evolution of this table once the ingestion pipeline actually exists — not something the prototype needs yet.
+- Query logic (filters, scoring, validation) stays server-side, off the client.
+- Caveat: Python workers on SQS/Kafka/ECS must handle heavy ingestion/dedup workloads asynchronously — never inline in the API's request path.
 
-### Frontend & Backend-For-Frontend (BFF)
-- Build a React UI + Typescript with Next.js App Router (RSC) that Renders components on the server by default and streams UI updates over the network, using client-side navigation only for subsequent route transitions. 
-- Use tenant context, search/filter controls, synchronized map + results list, a listing detail view showing source attribution and field discrepancies (like A2 vs. B8 having ZIP 22150 vs. 22151). See [UI should support **Core User Flows:**](#ui-should-support-core-user-flows)
-- Use **Next.js** (*though technically any similar React meta-framework with server routes/actions would do), then we can use its built-in server routes or Server Components as a Backend-for-Frontend (see [API & Search Service (BFF)](#api--search-service-bff)).
+### Frontend
+- Plain React + TypeScript (Vite), calling the Python API directly over REST — no Next.js, no server routes, no BFF. The ground rules only ask for a UI that "actually calls your API and renders real results"; there's no SSR/SEO need here that would justify a meta-framework.
+- Search/filter controls, a results list (address, price, bedrooms, and relevance score per listing — see the `HouseIcon` treatment below), pagination controls, and loading/no-results/error states per [Input Validation](#input-validation).
+- Tenant context, map view, and source-attribution/field-discrepancy UI (e.g. A2 vs. B8's ZIP) are production-scope extensions once multi-tenancy and the dedup pipeline actually exist — not part of the prototype build. See [UI should support **Core User Flows:**](#ui-should-support-core-user-flows) for what is.
 
 ### Diagram
 
@@ -109,8 +131,8 @@ flowchart TD
         ST[("source_trust<br/>(source, field_name) -> trust_score")]
     end
 
-    subgraph BFF["Next.js BFF<br/>Server Routes / Server Components"]
-        API["Tenant-scoped read API<br/>GET /properties, GET /properties/:id"]
+    subgraph API["Search API (Python / FastAPI)"]
+        EP["GET /properties, GET /properties/:id<br/>filter + score + paginate"]
     end
 
     subgraph UI["React + TypeScript SPA"]
@@ -130,22 +152,20 @@ flowchart TD
     W --> PSL
     W --> FC
 
-    RL --> API
-    CP --> API
-    PSL --> API
-    FC --> API
+    RL --> EP
+    CP --> EP
+    PSL --> EP
+    FC --> EP
 
-    API --> Filters
-    API --> MapList
-    API --> Detail
-
-    API -. "rare: custom spatial/dedup shaping, never heavy compute" .-> W
+    EP --> Filters
+    EP --> MapList
+    EP --> Detail
 
     ST -. "trust_score lookup for conflict resolution" .-> W
 
     CDK -.-> Ingestion
     CDK -.-> Data
-    CDK -.-> BFF
+    CDK -.-> API
 
     style FC stroke-dasharray: 5 5
 ```
@@ -196,8 +216,8 @@ IRL future work on this would be to build a semantic / LLM extraction step with 
 
 Additionally RAG enrichment (e.g., extracting pet rules or indexing listing descriptions/amenities into embeddings/vector search for natural-language or RAG-assisted property Q&A) is out of scope for the Ingestion Pipeline for this prototype, but would be reasonable to implement IRL.
 
-### Search Service and APIs that serve the frontend exclusively
-You don't need Fastify or FastAPI just to serve your React frontend. You can build a tenant-aware read and review API in TypeScript (Fastify/NestJS), exposing filtered search (GET /properties), map bounds, property detail with raw MLS provenance, and the conflict/duplicate resolution endpoints sure... but if we are working with a small team soft limit, individual contributors may not have the experiential scope for more than the routine backends and it increases the surface area for monitoring, and debugging unnecessarily for this project. 
+### PROTOTYPE VS. IRL System -- Search Service and APIs that serve the frontend exclusively
+Earlier drafts of this doc floated a Next.js/TypeScript BFF in front of the Python services. Dropped that in favor of one Python API, backed by a real Postgres database, serving the React frontend directly. Which keeps the real logic in one language in one place which may be easier to hire folks to manage. It's still a genuine, production-shaped API (real DB, real indexes, real HTTP), just without the ingestion pipeline in front of it yet.
 
 # Future Work
 ## Post Prototype Work -- Suggested Build Sequence (MVP to Production)
